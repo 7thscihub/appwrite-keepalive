@@ -11,7 +11,7 @@ metadata:
 
 # Appwrite Keepalive Setup
 
-Appwrite pauses free-tier projects with no development activity for 7 consecutive days (policy effective February 27, 2026). This skill sets up [appwrite-keepalive](https://github.com/OthmanAdi/appwrite-keepalive) — a GitHub Actions-based heartbeat that writes to the project database every 5 days, preventing auto-pause with zero infrastructure.
+Appwrite pauses free-tier projects with no development activity for 7 consecutive days (policy effective February 27, 2026). This skill sets up [appwrite-keepalive](https://github.com/OthmanAdi/appwrite-keepalive) — a GitHub Actions-based heartbeat that creates and immediately deletes a temporary table every 5 days, preventing auto-pause with zero infrastructure.
 
 ## Detection
 
@@ -32,11 +32,7 @@ Guide the developer through these steps:
 
 1. **Fork the repo** — Direct them to fork https://github.com/OthmanAdi/appwrite-keepalive
 
-2. **Create an Appwrite API key** — In the [Appwrite Console](https://cloud.appwrite.io/), go to the project → Settings → API Keys → Create API Key named `keepalive` with these scopes:
-   - `databases.read`, `databases.write`
-   - `collections.read`, `collections.write`
-   - `attributes.read`, `attributes.write`
-   - `documents.read`, `documents.write`
+2. **Create an Appwrite API key** — In the [Appwrite Console](https://cloud.appwrite.io/), go to the project → Settings → API Keys → Create API Key named `keepalive` with the `databases.read` and `databases.write` scopes.
 
 3. **Add GitHub Secrets** — In the forked repo, go to Settings → Secrets and variables → Actions, add:
 
@@ -67,11 +63,7 @@ Add keepalive directly into the developer's existing repository. Use when they p
 2. **Create the keepalive script** at `.github/scripts/keepalive.mjs`:
 
    ```javascript
-   import { Client, Databases, Permission, Role } from "node-appwrite";
-
-   const DB_ID = "keepalive";
-   const COLL_ID = "heartbeats";
-   const DOC_ID = "status";
+   import { Client, ID, TablesDB } from "node-appwrite";
 
    async function run() {
      const client = new Client()
@@ -79,45 +71,19 @@ Add keepalive directly into the developer's existing repository. Use when they p
        .setProject(process.env.APPWRITE_PROJECT_ID)
        .setKey(process.env.APPWRITE_API_KEY);
 
-     const db = new Databases(client);
-     const ts = new Date().toISOString();
+     const tablesDB = new TablesDB(client);
+     const { databases } = await tablesDB.list();
+     const database = databases[0];
+     if (!database) throw new Error("No existing database found");
 
-     // Ensure database
-     try { await db.get({ databaseId: DB_ID }); }
-     catch { await db.create({ databaseId: DB_ID, name: "Keepalive" }); }
-
-     // Ensure collection
-     try { await db.getCollection({ databaseId: DB_ID, collectionId: COLL_ID }); }
-     catch {
-       await db.createCollection({
-         databaseId: DB_ID, collectionId: COLL_ID, name: "Heartbeats",
-         permissions: [Permission.read(Role.any()), Permission.write(Role.any())],
-         documentSecurity: false, enabled: true,
-       });
-       await db.createDatetimeAttribute({
-         databaseId: DB_ID, collectionId: COLL_ID, key: "timestamp", required: true,
-       });
-       await db.createStringAttribute({
-         databaseId: DB_ID, collectionId: COLL_ID, key: "source", size: 64, required: true,
-       });
-       await new Promise(r => setTimeout(r, 2000));
-     }
-
-     // Upsert heartbeat
-     try {
-       await db.updateDocument({
-         databaseId: DB_ID, collectionId: COLL_ID, documentId: DOC_ID,
-         data: { timestamp: ts, source: "github-actions" },
-       });
-     } catch {
-       await db.createDocument({
-         databaseId: DB_ID, collectionId: COLL_ID, documentId: DOC_ID,
-         data: { timestamp: ts, source: "github-actions" },
-         permissions: [Permission.read(Role.any())],
-       });
-     }
-
-     console.log(`Heartbeat sent at ${ts}`);
+     const tableId = ID.unique();
+     await tablesDB.createTable({
+       databaseId: database.$id,
+       tableId,
+       name: "keepalive-heartbeat",
+     });
+     await tablesDB.deleteTable({ databaseId: database.$id, tableId });
+     console.log("Appwrite table heartbeat sent");
    }
 
    run().catch(e => { console.error(e); process.exit(1); });
@@ -168,7 +134,8 @@ For the integrate method, update the script to parse `APPWRITE_PROJECTS` and loo
 
 ## Important Notes
 
-- **Not against Appwrite ToS** — performs legitimate database writes, equivalent to any scheduled job.
+- The heartbeat needs database read and write scopes because it creates and deletes a temporary table.
 - **5-day interval** provides a 2-day safety buffer before the 7-day pause threshold.
-- Creates a `keepalive` database with a `heartbeats` collection — does not interfere with existing data.
+- Uses the first existing database; it fails clearly if no database exists.
+- Does not modify existing tables or rows.
 - To intentionally pause a project, disable the GitHub Action workflow.

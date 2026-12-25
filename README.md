@@ -31,7 +31,7 @@ In your [Appwrite Console](https://cloud.appwrite.io/):
 1. Go to your project → **Settings** → **API Keys**
 2. Click **Create API Key**
 3. Name it `keepalive`
-4. Under **Scopes**, expand **Databases** and check **all database scopes** (or just enable the entire Databases category)
+4. Under **Scopes**, expand **Databases** and enable **Read** (`databases.read`) and **Write** (`databases.write`)
 5. Click **Create**
 6. Copy the API key (you won't see it again)
 
@@ -98,24 +98,22 @@ Done. Your project will receive a heartbeat every 5 days automatically.
 │              appwrite-keepalive                         │
 │                                                         │
 │  1. Connects to your Appwrite project                   │
-│  2. Creates "keepalive" database (if needed)            │
-│  3. Creates "heartbeats" collection (if needed)         │
-│  4. Writes/updates a heartbeat document                 │
+│  2. Lists project databases and selects the first one    │
+│  3. Creates a uniquely identified temporary table        │
+│  4. Deletes that table immediately                       │
 └─────────────────────────┬───────────────────────────────┘
                           │
                           ▼
 ┌──────────────────────────────────────────────────────────┐
 │              YOUR APPWRITE PROJECT                       │
 │                                                          │
-│  Database: keepalive                                     │
-│  Collection: heartbeats                                  │
-│  Document: { timestamp: "...", source: "github-actions" }│
+│  Existing database gets a temporary table, then removes it │
 │                                                          │
 │  Activity detected → Project NOT paused                  |
 └──────────────────────────────────────────────────────────┘
 ```
 
-The heartbeat is a real database write operation. Appwrite registers this as development activity.
+The heartbeat creates a temporary table in the first existing database and deletes it immediately. No existing data is changed, but the API key needs database read and write scopes. If the project has no databases, the heartbeat fails instead of creating one.
 
 ---
 
@@ -174,7 +172,7 @@ bun run keepalive
 
 **Is this against Appwrite's Terms of Service?**
 
-No. This tool performs legitimate database operations. It's functionally equivalent to having any scheduled job in your application that writes to the database. There's no exploitation or abuse—just a minimal heartbeat to indicate the project is in use.
+It creates and immediately deletes a uniquely identified temporary table in the first existing database. It does not modify existing tables or rows. Check Appwrite's current terms if you have concerns about this activity.
 
 **Why GitHub Actions?**
 

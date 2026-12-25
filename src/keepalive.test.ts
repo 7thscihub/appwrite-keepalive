@@ -1,15 +1,30 @@
 /**
- * Tests for the Appwrite Sites HTTP keepalive path added in v1.1.0.
- *
- * These tests stub `fetch` so they run hermetically without hitting a real
- * Appwrite endpoint. The pre-existing database keepalive code is covered by
- * a separate integration check (manual bun run keepalive against a real
- * project, documented in CONTRIBUTING.md).
+ * Tests for the Appwrite Sites HTTP keepalive and table heartbeat paths.
+ * Site requests are stubbed, and the SDK tables/database methods are mocked so
+ * tests run without contacting a real Appwrite endpoint.
  */
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { TablesDB } from "node-appwrite";
 import { loadProjectsFromEnv } from "./keepalive.js";
 
 const originalFetch = globalThis.fetch;
+const originalDatabaseList = TablesDB.prototype.list;
+const originalCreateTable = TablesDB.prototype.createTable;
+const originalDeleteTable = TablesDB.prototype.deleteTable;
+
+function stubTablesApi(databases = [{ $id: "db-1" }, { $id: "db-2" }]) {
+  const listMock = mock(() => Promise.resolve({ total: databases.length, databases }));
+  const createMock = mock((_params: { databaseId: string; tableId: string; name: string }) =>
+    Promise.resolve({}),
+  );
+  const deleteMock = mock((_params: { databaseId: string; tableId: string }) =>
+    Promise.resolve({}),
+  );
+  TablesDB.prototype.list = listMock as typeof TablesDB.prototype.list;
+  TablesDB.prototype.createTable = createMock as typeof TablesDB.prototype.createTable;
+  TablesDB.prototype.deleteTable = deleteMock as typeof TablesDB.prototype.deleteTable;
+  return { listMock, createMock, deleteMock };
+}
 
 describe("loadProjectsFromEnv", () => {
   const envBackup: Record<string, string | undefined> = {};
@@ -100,8 +115,15 @@ describe("loadProjectsFromEnv", () => {
 });
 
 describe("pingSite (via fetch stub)", () => {
+  beforeEach(() => {
+    stubTablesApi();
+  });
+
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    TablesDB.prototype.list = originalDatabaseList;
+    TablesDB.prototype.createTable = originalCreateTable;
+    TablesDB.prototype.deleteTable = originalDeleteTable;
   });
 
   test("HTTP 200 response is recorded as success", async () => {
@@ -112,9 +134,6 @@ describe("pingSite (via fetch stub)", () => {
 
     // Re-import to use the live module against the stub.
     const { keepaliveProject } = await import("./keepalive.js");
-    // Without a real Appwrite SDK we cannot exercise the database side, so the
-    // database call will fail. We only assert on the site result here; that's
-    // the new code path under test.
     const result = await keepaliveProject({
       endpoint: "https://invalid-endpoint-for-test.example",
       projectId: "p1",
@@ -204,5 +223,50 @@ describe("pingSite (via fetch stub)", () => {
 
     expect(fetchCalls).toBe(0);
     expect(result.siteResults).toBeUndefined();
+  });
+});
+
+describe("Appwrite table heartbeat", () => {
+  afterEach(() => {
+    TablesDB.prototype.list = originalDatabaseList;
+    TablesDB.prototype.createTable = originalCreateTable;
+    TablesDB.prototype.deleteTable = originalDeleteTable;
+  });
+
+  test("creates and deletes a unique table in the first existing database", async () => {
+    const { listMock, createMock, deleteMock } = stubTablesApi();
+
+    const { keepaliveProject } = await import("./keepalive.js");
+    const result = await keepaliveProject({
+      endpoint: "https://cloud.appwrite.io/v1",
+      projectId: "p1",
+      apiKey: "k1",
+    });
+
+    expect(result.success).toBe(true);
+    expect(listMock).toHaveBeenCalledTimes(1);
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(deleteMock).toHaveBeenCalledTimes(1);
+    const created = createMock.mock.calls[0]?.[0];
+    const deleted = deleteMock.mock.calls[0]?.[0];
+    expect(created?.databaseId).toBe("db-1");
+    expect(created?.tableId).toBeTruthy();
+    expect(deleted).toEqual({ databaseId: "db-1", tableId: created?.tableId });
+  });
+
+  test("fails without creating a database when no database exists", async () => {
+    const { createMock, deleteMock } = stubTablesApi([]);
+
+    const { keepaliveProject } = await import("./keepalive.js");
+    const result = await keepaliveProject({
+      endpoint: "https://cloud.appwrite.io/v1",
+      projectId: "p1",
+      apiKey: "k1",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("No existing database found");
+    expect(createMock).not.toHaveBeenCalled();
+    expect(deleteMock).not.toHaveBeenCalled();
   });
 });

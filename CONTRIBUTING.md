@@ -26,7 +26,7 @@ bun install
 cp .env.example .env
 
 # Edit .env with your Appwrite credentials
-# Then run setup
+# Check Appwrite API access
 bun run setup
 
 # Test the keepalive

@@ -1,10 +1,5 @@
-import { Client, Databases, Permission, Role } from "node-appwrite";
-import {
-  KEEPALIVE_CONFIG,
-  type KeepaliveResult,
-  type ProjectConfig,
-  type SiteKeepaliveResult,
-} from "./types.js";
+import { Client, ID, TablesDB } from "node-appwrite";
+import type { KeepaliveResult, ProjectConfig, SiteKeepaliveResult } from "./types.js";
 
 /** User-Agent string sent on Site HTTP keepalive pings */
 const SITE_KEEPALIVE_USER_AGENT =
@@ -80,32 +75,32 @@ function normalizeSiteUrls(input: ProjectConfig["siteUrls"]): string[] {
 
 /**
  * Performs a keepalive operation on a single Appwrite project.
- * Creates the keepalive database/collection if they don't exist,
- * then upserts a heartbeat document with the current timestamp.
+ * Creates and deletes a temporary table in an existing database, and
+ * optionally pings deployed Sites.
  */
 export async function keepaliveProject(config: ProjectConfig): Promise<KeepaliveResult> {
   const { endpoint, projectId, apiKey, name } = config;
   const timestamp = new Date().toISOString();
   const projectLabel = name || projectId;
 
-  // Run the database-API heartbeat (catches "no development activity" pause)
+  // Run the Appwrite table heartbeat (catches "no development activity" pause)
   // and the Site HTTP heartbeat (catches Sites-traffic-based pause) in
-  // parallel so a slow site doesn't delay the database call and vice versa.
+  // parallel so a slow site doesn't delay the table operation and vice versa.
   // Both error paths are isolated; one product's failure does not mask the
   // other's success.
   const siteUrls = normalizeSiteUrls(config.siteUrls);
-  const [dbResult, siteResults] = await Promise.all([
-    runDatabaseHeartbeat({ endpoint, projectId, apiKey, projectLabel, timestamp }),
+  const [tableResult, siteResults] = await Promise.all([
+    runTableHeartbeat({ endpoint, projectId, apiKey, projectLabel }),
     siteUrls.length > 0
       ? runSiteHeartbeat(projectLabel, siteUrls)
       : Promise.resolve<SiteKeepaliveResult[]>([]),
   ]);
 
-  // Roll up. Success = database succeeded AND every configured site succeeded.
-  // If no sites are configured, success is purely the database result.
+  // Roll up. Success = table heartbeat succeeded AND every configured site succeeded.
+  // If no sites are configured, success is purely the table heartbeat result.
   const allSitesOk = siteResults.every((r) => r.success);
-  const success = dbResult.success && allSitesOk;
-  const messages: string[] = [dbResult.message];
+  const success = tableResult.success && allSitesOk;
+  const messages: string[] = [tableResult.message];
   if (siteResults.length > 0) {
     const okCount = siteResults.filter((r) => r.success).length;
     messages.push(`site keepalive ${okCount}/${siteResults.length} ok`);
@@ -121,60 +116,46 @@ export async function keepaliveProject(config: ProjectConfig): Promise<Keepalive
   };
 }
 
-interface DatabaseHeartbeatArgs {
+interface TableHeartbeatArgs {
   endpoint: string;
   projectId: string;
   apiKey: string;
   projectLabel: string;
-  timestamp: string;
 }
 
-interface DatabaseHeartbeatResult {
+interface TableHeartbeatResult {
   success: boolean;
   message: string;
 }
 
-async function runDatabaseHeartbeat(args: DatabaseHeartbeatArgs): Promise<DatabaseHeartbeatResult> {
-  const { endpoint, projectId, apiKey, projectLabel, timestamp } = args;
+async function runTableHeartbeat(args: TableHeartbeatArgs): Promise<TableHeartbeatResult> {
+  const { endpoint, projectId, apiKey, projectLabel } = args;
   try {
     const client = new Client();
     client.setEndpoint(endpoint).setProject(projectId).setKey(apiKey);
 
-    const databases = new Databases(client);
-    const { DATABASE_ID, COLLECTION_ID, DOCUMENT_ID } = KEEPALIVE_CONFIG;
-
-    await ensureDatabase(databases);
-    await ensureCollection(databases);
-
-    try {
-      await databases.updateDocument({
-        databaseId: DATABASE_ID,
-        collectionId: COLLECTION_ID,
-        documentId: DOCUMENT_ID,
-        data: { timestamp, source: "github-actions" },
-      });
-      console.log(`[${projectLabel}] db heartbeat sent at ${timestamp}`);
-      return { success: true, message: "db heartbeat sent" };
-    } catch (updateError) {
-      const updateMessage =
-        updateError instanceof Error ? updateError.message : String(updateError);
-      if (updateMessage.includes("not be found") || updateMessage.includes("404")) {
-        await databases.createDocument({
-          databaseId: DATABASE_ID,
-          collectionId: COLLECTION_ID,
-          documentId: DOCUMENT_ID,
-          data: { timestamp, source: "github-actions" },
-          permissions: [Permission.read(Role.any())],
-        });
-        console.log(`[${projectLabel}] db initial heartbeat created at ${timestamp}`);
-        return { success: true, message: "db initial heartbeat created" };
-      }
-      throw updateError;
+    const tablesDB = new TablesDB(client);
+    const { databases } = await tablesDB.list();
+    const database = databases[0];
+    if (!database) {
+      throw new Error("No existing database found; cannot create heartbeat table.");
     }
+
+    const tableId = ID.unique();
+    await tablesDB.createTable({
+      databaseId: database.$id,
+      tableId,
+      name: "keepalive-heartbeat",
+    });
+    console.log(`[${projectLabel}] heartbeat table created in ${database.$id}`);
+
+    await tablesDB.deleteTable({ databaseId: database.$id, tableId });
+    console.log(`[${projectLabel}] heartbeat table deleted from ${database.$id}`);
+    return { success: true, message: "Appwrite table heartbeat sent" };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    console.error(`[${projectLabel}] db keepalive failed: ${errorMessage}`);
-    return { success: false, message: `db keepalive failed: ${errorMessage}` };
+    console.error(`[${projectLabel}] Appwrite table heartbeat failed: ${errorMessage}`);
+    return { success: false, message: `Appwrite table heartbeat failed: ${errorMessage}` };
   }
 }
 
@@ -190,73 +171,6 @@ async function runSiteHeartbeat(
     }
     return results;
   });
-}
-
-/**
- * Ensures the keepalive database exists, creates it if not
- */
-async function ensureDatabase(databases: Databases): Promise<void> {
-  const { DATABASE_ID, DATABASE_NAME } = KEEPALIVE_CONFIG;
-
-  try {
-    await databases.get({ databaseId: DATABASE_ID });
-  } catch {
-    console.log("Creating keepalive database...");
-    await databases.create({
-      databaseId: DATABASE_ID,
-      name: DATABASE_NAME,
-    });
-    console.log("Database created.");
-  }
-}
-
-/**
- * Ensures the heartbeats collection exists with proper attributes
- */
-async function ensureCollection(databases: Databases): Promise<void> {
-  const { DATABASE_ID, COLLECTION_ID, COLLECTION_NAME } = KEEPALIVE_CONFIG;
-
-  try {
-    await databases.getCollection({
-      databaseId: DATABASE_ID,
-      collectionId: COLLECTION_ID,
-    });
-  } catch {
-    console.log("Creating heartbeats collection...");
-
-    // Create collection
-    await databases.createCollection({
-      databaseId: DATABASE_ID,
-      collectionId: COLLECTION_ID,
-      name: COLLECTION_NAME,
-      permissions: [Permission.read(Role.any()), Permission.write(Role.any())],
-      documentSecurity: false,
-      enabled: true,
-    });
-
-    // Add timestamp attribute
-    await databases.createDatetimeAttribute({
-      databaseId: DATABASE_ID,
-      collectionId: COLLECTION_ID,
-      key: "timestamp",
-      required: true,
-    });
-
-    // Add source attribute
-    await databases.createStringAttribute({
-      databaseId: DATABASE_ID,
-      collectionId: COLLECTION_ID,
-      key: "source",
-      size: 64,
-      required: true,
-    });
-
-    // Wait for attributes to be ready (Appwrite processes them async)
-    console.log("Waiting for attributes to be ready...");
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-
-    console.log("Collection created with attributes.");
-  }
 }
 
 /**
