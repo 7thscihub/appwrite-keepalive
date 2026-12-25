@@ -2,14 +2,13 @@
 /**
  * Setup script for appwrite-keepalive
  *
- * Creates the keepalive database and collection in your Appwrite project.
+ * Checks that the configured Appwrite API key can access the project.
  * Run this once before enabling the GitHub Action.
  *
  * Usage: bun run setup
  */
 
-import { Client, Databases, Permission, Role } from "node-appwrite";
-import { KEEPALIVE_CONFIG } from "./types.js";
+import { Client, Databases } from "node-appwrite";
 
 async function setup(): Promise<void> {
   console.log("appwrite-keepalive setup");
@@ -35,87 +34,13 @@ async function setup(): Promise<void> {
   client.setEndpoint(endpoint).setProject(projectId).setKey(apiKey);
 
   const databases = new Databases(client);
-  const { DATABASE_ID, DATABASE_NAME, COLLECTION_ID, COLLECTION_NAME } = KEEPALIVE_CONFIG;
-
-  // Create database
-  console.log("Creating database...");
-  try {
-    await databases.create({
-      databaseId: DATABASE_ID,
-      name: DATABASE_NAME,
-    });
-    console.log(`  Created: ${DATABASE_NAME} (${DATABASE_ID})`);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes("already exists")) {
-      console.log(`  Exists: ${DATABASE_NAME} (${DATABASE_ID})`);
-    } else {
-      throw error;
-    }
-  }
-
-  // Create collection
-  console.log("Creating collection...");
-  try {
-    await databases.createCollection({
-      databaseId: DATABASE_ID,
-      collectionId: COLLECTION_ID,
-      name: COLLECTION_NAME,
-      permissions: [Permission.read(Role.any()), Permission.write(Role.any())],
-      documentSecurity: false,
-      enabled: true,
-    });
-    console.log(`  Created: ${COLLECTION_NAME} (${COLLECTION_ID})`);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes("already exists")) {
-      console.log(`  Exists: ${COLLECTION_NAME} (${COLLECTION_ID})`);
-    } else {
-      throw error;
-    }
-  }
-
-  // Create attributes
-  console.log("Creating attributes...");
-
-  try {
-    await databases.createDatetimeAttribute({
-      databaseId: DATABASE_ID,
-      collectionId: COLLECTION_ID,
-      key: "timestamp",
-      required: true,
-    });
-    console.log("  Created: timestamp (datetime)");
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes("already exists")) {
-      console.log("  Exists: timestamp (datetime)");
-    } else {
-      throw error;
-    }
-  }
-
-  try {
-    await databases.createStringAttribute({
-      databaseId: DATABASE_ID,
-      collectionId: COLLECTION_ID,
-      key: "source",
-      size: 64,
-      required: true,
-    });
-    console.log("  Created: source (string)");
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes("already exists")) {
-      console.log("  Exists: source (string)");
-    } else {
-      throw error;
-    }
-  }
+  console.log("Checking Appwrite API access...");
+  const { total } = await databases.list();
+  console.log(`  Connected. Found ${total} database(s).`);
 
   console.log("");
   console.log("─".repeat(40));
-  console.log("Setup complete.");
+  console.log("Setup check complete.");
   console.log("");
   console.log("Next steps:");
   console.log("1. Add these secrets to your GitHub repo:");
@@ -125,7 +50,7 @@ async function setup(): Promise<void> {
   console.log("");
   console.log("2. Enable the GitHub Action workflow");
   console.log("");
-  console.log("Your project will stay alive.");
+  console.log("The keepalive workflow is ready to send a read-only API heartbeat.");
 }
 
 setup().catch((error) => {

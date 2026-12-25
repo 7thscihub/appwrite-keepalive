@@ -6,7 +6,7 @@ export interface ProjectConfig {
   endpoint: string;
   /** Appwrite project ID */
   projectId: string;
-  /** Appwrite API key with database permissions */
+  /** Appwrite API key with the Databases.Read scope */
   apiKey: string;
   /** Optional friendly name for logging */
   name?: string;
@@ -47,14 +47,3 @@ export interface SiteKeepaliveResult {
   status?: number;
   message: string;
 }
-
-/**
- * Database and collection IDs used by appwrite-keepalive
- */
-export const KEEPALIVE_CONFIG = {
-  DATABASE_ID: "keepalive",
-  DATABASE_NAME: "Keepalive",
-  COLLECTION_ID: "heartbeats",
-  COLLECTION_NAME: "Heartbeats",
-  DOCUMENT_ID: "status",
-} as const;

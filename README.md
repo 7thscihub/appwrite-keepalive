@@ -31,7 +31,7 @@ In your [Appwrite Console](https://cloud.appwrite.io/):
 1. Go to your project → **Settings** → **API Keys**
 2. Click **Create API Key**
 3. Name it `keepalive`
-4. Under **Scopes**, expand **Databases** and check **all database scopes** (or just enable the entire Databases category)
+4. Under **Scopes**, expand **Databases** and enable **Read** (`databases.read`)
 5. Click **Create**
 6. Copy the API key (you won't see it again)
 
@@ -98,24 +98,20 @@ Done. Your project will receive a heartbeat every 5 days automatically.
 │              appwrite-keepalive                         │
 │                                                         │
 │  1. Connects to your Appwrite project                   │
-│  2. Creates "keepalive" database (if needed)            │
-│  3. Creates "heartbeats" collection (if needed)         │
-│  4. Writes/updates a heartbeat document                 │
+│  2. Sends a read-only request to list project databases  │
 └─────────────────────────┬───────────────────────────────┘
                           │
                           ▼
 ┌──────────────────────────────────────────────────────────┐
 │              YOUR APPWRITE PROJECT                       │
 │                                                          │
-│  Database: keepalive                                     │
-│  Collection: heartbeats                                  │
-│  Document: { timestamp: "...", source: "github-actions" }│
+│  No database, collection, or document is created         │
 │                                                          │
 │  Activity detected → Project NOT paused                  |
 └──────────────────────────────────────────────────────────┘
 ```
 
-The heartbeat is a real database write operation. Appwrite registers this as development activity.
+The heartbeat is an authenticated, read-only Appwrite API request. It does not create or modify project data.
 
 ---
 
@@ -174,7 +170,7 @@ bun run keepalive
 
 **Is this against Appwrite's Terms of Service?**
 
-No. This tool performs legitimate database operations. It's functionally equivalent to having any scheduled job in your application that writes to the database. There's no exploitation or abuse—just a minimal heartbeat to indicate the project is in use.
+No. This tool makes a minimal, read-only API request to the configured Appwrite project. It does not create or modify project data.
 
 **Why GitHub Actions?**
 

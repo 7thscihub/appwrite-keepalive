@@ -1,15 +1,20 @@
 /**
- * Tests for the Appwrite Sites HTTP keepalive path added in v1.1.0.
- *
- * These tests stub `fetch` so they run hermetically without hitting a real
- * Appwrite endpoint. The pre-existing database keepalive code is covered by
- * a separate integration check (manual bun run keepalive against a real
- * project, documented in CONTRIBUTING.md).
+ * Tests for the Appwrite Sites HTTP keepalive and read-only project API paths.
+ * Site requests are stubbed, and the SDK database-list method is mocked so
+ * tests run without contacting a real Appwrite endpoint.
  */
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { Databases } from "node-appwrite";
 import { loadProjectsFromEnv } from "./keepalive.js";
 
 const originalFetch = globalThis.fetch;
+const originalDatabaseList = Databases.prototype.list;
+
+function stubDatabaseList() {
+  const listMock = mock(() => Promise.resolve({ total: 0, databases: [] }));
+  Databases.prototype.list = listMock as typeof Databases.prototype.list;
+  return listMock;
+}
 
 describe("loadProjectsFromEnv", () => {
   const envBackup: Record<string, string | undefined> = {};
@@ -100,8 +105,13 @@ describe("loadProjectsFromEnv", () => {
 });
 
 describe("pingSite (via fetch stub)", () => {
+  beforeEach(() => {
+    stubDatabaseList();
+  });
+
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    Databases.prototype.list = originalDatabaseList;
   });
 
   test("HTTP 200 response is recorded as success", async () => {
@@ -204,5 +214,25 @@ describe("pingSite (via fetch stub)", () => {
 
     expect(fetchCalls).toBe(0);
     expect(result.siteResults).toBeUndefined();
+  });
+});
+
+describe("Appwrite API heartbeat", () => {
+  afterEach(() => {
+    Databases.prototype.list = originalDatabaseList;
+  });
+
+  test("sends a read-only database-list request without creating resources", async () => {
+    const listMock = stubDatabaseList();
+
+    const { keepaliveProject } = await import("./keepalive.js");
+    const result = await keepaliveProject({
+      endpoint: "https://cloud.appwrite.io/v1",
+      projectId: "p1",
+      apiKey: "k1",
+    });
+
+    expect(result.success).toBe(true);
+    expect(listMock).toHaveBeenCalledTimes(1);
   });
 });
