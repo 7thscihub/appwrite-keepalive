@@ -6,7 +6,7 @@ export interface ProjectConfig {
   endpoint: string;
   /** Appwrite project ID */
   projectId: string;
-  /** Appwrite API key with the Databases.Read scope */
+  /** Appwrite API key with Databases.Read and Databases.Write scopes */
   apiKey: string;
   /** Optional friendly name for logging */
   name?: string;

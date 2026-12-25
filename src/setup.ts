@@ -8,7 +8,7 @@
  * Usage: bun run setup
  */
 
-import { Client, Databases } from "node-appwrite";
+import { keepaliveProject } from "./keepalive.js";
 
 async function setup(): Promise<void> {
   console.log("appwrite-keepalive setup");
@@ -30,13 +30,11 @@ async function setup(): Promise<void> {
   console.log(`Project: ${projectId}`);
   console.log("");
 
-  const client = new Client();
-  client.setEndpoint(endpoint).setProject(projectId).setKey(apiKey);
-
-  const databases = new Databases(client);
-  console.log("Checking Appwrite API access...");
-  const { total } = await databases.list();
-  console.log(`  Connected. Found ${total} database(s).`);
+  console.log("Running a create-and-delete table heartbeat...");
+  const result = await keepaliveProject({ endpoint, projectId, apiKey });
+  if (!result.success) {
+    throw new Error(result.message);
+  }
 
   console.log("");
   console.log("─".repeat(40));
@@ -50,7 +48,7 @@ async function setup(): Promise<void> {
   console.log("");
   console.log("2. Enable the GitHub Action workflow");
   console.log("");
-  console.log("The keepalive workflow is ready to send a read-only API heartbeat.");
+  console.log("The keepalive workflow is ready to create and delete a temporary table.");
 }
 
 setup().catch((error) => {

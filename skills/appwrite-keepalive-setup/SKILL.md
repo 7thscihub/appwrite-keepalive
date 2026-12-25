@@ -11,7 +11,7 @@ metadata:
 
 # Appwrite Keepalive Setup
 
-Appwrite pauses free-tier projects with no development activity for 7 consecutive days (policy effective February 27, 2026). This skill sets up [appwrite-keepalive](https://github.com/OthmanAdi/appwrite-keepalive) — a GitHub Actions-based heartbeat that sends a read-only Appwrite API request every 5 days, preventing auto-pause with zero infrastructure.
+Appwrite pauses free-tier projects with no development activity for 7 consecutive days (policy effective February 27, 2026). This skill sets up [appwrite-keepalive](https://github.com/OthmanAdi/appwrite-keepalive) — a GitHub Actions-based heartbeat that creates and immediately deletes a temporary table every 5 days, preventing auto-pause with zero infrastructure.
 
 ## Detection
 
@@ -32,7 +32,7 @@ Guide the developer through these steps:
 
 1. **Fork the repo** — Direct them to fork https://github.com/OthmanAdi/appwrite-keepalive
 
-2. **Create an Appwrite API key** — In the [Appwrite Console](https://cloud.appwrite.io/), go to the project → Settings → API Keys → Create API Key named `keepalive` with the `databases.read` scope.
+2. **Create an Appwrite API key** — In the [Appwrite Console](https://cloud.appwrite.io/), go to the project → Settings → API Keys → Create API Key named `keepalive` with the `databases.read` and `databases.write` scopes.
 
 3. **Add GitHub Secrets** — In the forked repo, go to Settings → Secrets and variables → Actions, add:
 
@@ -63,7 +63,7 @@ Add keepalive directly into the developer's existing repository. Use when they p
 2. **Create the keepalive script** at `.github/scripts/keepalive.mjs`:
 
    ```javascript
-   import { Client, Databases } from "node-appwrite";
+   import { Client, ID, TablesDB } from "node-appwrite";
 
    async function run() {
      const client = new Client()
@@ -71,9 +71,19 @@ Add keepalive directly into the developer's existing repository. Use when they p
        .setProject(process.env.APPWRITE_PROJECT_ID)
        .setKey(process.env.APPWRITE_API_KEY);
 
-     const databases = new Databases(client);
-     await databases.list();
-     console.log("Read-only Appwrite API heartbeat sent");
+     const tablesDB = new TablesDB(client);
+     const { databases } = await tablesDB.list();
+     const database = databases[0];
+     if (!database) throw new Error("No existing database found");
+
+     const tableId = ID.unique();
+     await tablesDB.createTable({
+       databaseId: database.$id,
+       tableId,
+       name: "keepalive-heartbeat",
+     });
+     await tablesDB.deleteTable({ databaseId: database.$id, tableId });
+     console.log("Appwrite table heartbeat sent");
    }
 
    run().catch(e => { console.error(e); process.exit(1); });
@@ -124,7 +134,8 @@ For the integrate method, update the script to parse `APPWRITE_PROJECTS` and loo
 
 ## Important Notes
 
-- **Not against Appwrite ToS** — performs a legitimate, read-only Appwrite API request.
+- The heartbeat needs database read and write scopes because it creates and deletes a temporary table.
 - **5-day interval** provides a 2-day safety buffer before the 7-day pause threshold.
-- Does not create or modify databases, collections, documents, or other project data.
+- Uses the first existing database; it fails clearly if no database exists.
+- Does not modify existing tables or rows.
 - To intentionally pause a project, disable the GitHub Action workflow.

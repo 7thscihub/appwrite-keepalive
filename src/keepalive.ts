@@ -1,4 +1,4 @@
-import { Client, Databases } from "node-appwrite";
+import { Client, ID, TablesDB } from "node-appwrite";
 import type { KeepaliveResult, ProjectConfig, SiteKeepaliveResult } from "./types.js";
 
 /** User-Agent string sent on Site HTTP keepalive pings */
@@ -75,31 +75,32 @@ function normalizeSiteUrls(input: ProjectConfig["siteUrls"]): string[] {
 
 /**
  * Performs a keepalive operation on a single Appwrite project.
- * Sends a read-only Appwrite API request and optionally pings deployed Sites.
+ * Creates and deletes a temporary table in an existing database, and
+ * optionally pings deployed Sites.
  */
 export async function keepaliveProject(config: ProjectConfig): Promise<KeepaliveResult> {
   const { endpoint, projectId, apiKey, name } = config;
   const timestamp = new Date().toISOString();
   const projectLabel = name || projectId;
 
-  // Run the Appwrite API heartbeat (catches "no development activity" pause)
+  // Run the Appwrite table heartbeat (catches "no development activity" pause)
   // and the Site HTTP heartbeat (catches Sites-traffic-based pause) in
-  // parallel so a slow site doesn't delay the API call and vice versa.
+  // parallel so a slow site doesn't delay the table operation and vice versa.
   // Both error paths are isolated; one product's failure does not mask the
   // other's success.
   const siteUrls = normalizeSiteUrls(config.siteUrls);
-  const [apiResult, siteResults] = await Promise.all([
-    runApiHeartbeat({ endpoint, projectId, apiKey, projectLabel }),
+  const [tableResult, siteResults] = await Promise.all([
+    runTableHeartbeat({ endpoint, projectId, apiKey, projectLabel }),
     siteUrls.length > 0
       ? runSiteHeartbeat(projectLabel, siteUrls)
       : Promise.resolve<SiteKeepaliveResult[]>([]),
   ]);
 
-  // Roll up. Success = API request succeeded AND every configured site succeeded.
-  // If no sites are configured, success is purely the API result.
+  // Roll up. Success = table heartbeat succeeded AND every configured site succeeded.
+  // If no sites are configured, success is purely the table heartbeat result.
   const allSitesOk = siteResults.every((r) => r.success);
-  const success = apiResult.success && allSitesOk;
-  const messages: string[] = [apiResult.message];
+  const success = tableResult.success && allSitesOk;
+  const messages: string[] = [tableResult.message];
   if (siteResults.length > 0) {
     const okCount = siteResults.filter((r) => r.success).length;
     messages.push(`site keepalive ${okCount}/${siteResults.length} ok`);
@@ -115,32 +116,46 @@ export async function keepaliveProject(config: ProjectConfig): Promise<Keepalive
   };
 }
 
-interface ApiHeartbeatArgs {
+interface TableHeartbeatArgs {
   endpoint: string;
   projectId: string;
   apiKey: string;
   projectLabel: string;
 }
 
-interface ApiHeartbeatResult {
+interface TableHeartbeatResult {
   success: boolean;
   message: string;
 }
 
-async function runApiHeartbeat(args: ApiHeartbeatArgs): Promise<ApiHeartbeatResult> {
+async function runTableHeartbeat(args: TableHeartbeatArgs): Promise<TableHeartbeatResult> {
   const { endpoint, projectId, apiKey, projectLabel } = args;
   try {
     const client = new Client();
     client.setEndpoint(endpoint).setProject(projectId).setKey(apiKey);
 
-    const databases = new Databases(client);
-    await databases.list();
-    console.log(`[${projectLabel}] Appwrite API heartbeat sent`);
-    return { success: true, message: "Appwrite API heartbeat sent" };
+    const tablesDB = new TablesDB(client);
+    const { databases } = await tablesDB.list();
+    const database = databases[0];
+    if (!database) {
+      throw new Error("No existing database found; cannot create heartbeat table.");
+    }
+
+    const tableId = ID.unique();
+    await tablesDB.createTable({
+      databaseId: database.$id,
+      tableId,
+      name: "keepalive-heartbeat",
+    });
+    console.log(`[${projectLabel}] heartbeat table created in ${database.$id}`);
+
+    await tablesDB.deleteTable({ databaseId: database.$id, tableId });
+    console.log(`[${projectLabel}] heartbeat table deleted from ${database.$id}`);
+    return { success: true, message: "Appwrite table heartbeat sent" };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    console.error(`[${projectLabel}] Appwrite API heartbeat failed: ${errorMessage}`);
-    return { success: false, message: `Appwrite API heartbeat failed: ${errorMessage}` };
+    console.error(`[${projectLabel}] Appwrite table heartbeat failed: ${errorMessage}`);
+    return { success: false, message: `Appwrite table heartbeat failed: ${errorMessage}` };
   }
 }
 
